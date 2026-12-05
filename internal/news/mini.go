@@ -220,7 +220,8 @@ func firstSentence(s string) (head, tail string) {
 
 // isRoundup — рубрика-подборка ссылок («Компании на kod.ru»), а не новость.
 func isRoundup(title string) bool {
-	return strings.HasPrefix(fold(title), fold("Компании на kod.ru"))
+	f := fold(title)
+	return strings.HasPrefix(f, fold("Компании на kod.ru")) || strings.Contains(f, fold("Немного новостей"))
 }
 
 // miniCore: тема по общему фильтру, но «блокировка экрана» — не та блокировка
