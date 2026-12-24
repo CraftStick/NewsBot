@@ -173,7 +173,7 @@ func RunDigest(cfg config.Config) (err error) {
 	if err := telegram.PublishPreview(cfg, newsHTML, digestPhoto(ctx, newsHTML, articles)); err != nil {
 		return err
 	}
-	if err := recordDigestSent(now); err != nil {
+	if err := recordDigestSent(time.Now().In(cfg.Timezone)); err != nil {
 		log.Printf("не удалось записать отметку отправки: %v", err)
 	}
 	if cfg.PublishCmd == "" { // с кнопкой темы запоминаются при публикации

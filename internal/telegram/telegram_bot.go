@@ -7,15 +7,25 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 
 	"treesheild-newsbot/internal/config"
+)
+
+// Долгий опрос держим 60 с, а весь HTTP-запрос — с запасом. Без таймаута
+// зависший на флапающем канале getUpdates висит минутами: сообщения уходят,
+// а кнопки и команды не обрабатываются (симптом «бот не реагирует»).
+const (
+	pollTimeout = 60 * time.Second
+	httpTimeout = 90 * time.Second
 )
 
 const cbRegenerateDigest = "regenerate_digest"
@@ -57,7 +67,7 @@ func newTelegramController(cfg config.Config) (*telegramController, error) {
 	if err != nil {
 		return nil, err
 	}
-	bot, err := tgbotapi.NewBotAPI(cfg.TelegramToken)
+	bot, err := tgbotapi.NewBotAPIWithClient(cfg.TelegramToken, tgbotapi.APIEndpoint, &http.Client{Timeout: httpTimeout})
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unauthorized") {
 			return nil, fmt.Errorf("TELEGRAM_BOT_TOKEN неверный — проверьте .env")
@@ -220,24 +230,23 @@ func (tc *telegramController) startJob(chatID int64, msgID int, what string, run
 	}()
 }
 
-// handlePublish публикует и отвечает всплывающим окном, без новых сообщений в чате.
+// handlePublish публикует и сразу подтверждает нажатие: юзербот может думать
+// до минуты, а неотвеченный callback выглядит как «кнопка не работает».
 func (tc *telegramController) handlePublish(q *tgbotapi.CallbackQuery) {
-	cb := tgbotapi.NewCallback(q.ID, "✅ Опубликовано в канале")
-	cb.ShowAlert = true
+	_, _ = tc.bot.Request(tgbotapi.NewCallback(q.ID, "📣 Публикую в канал…"))
+	chatID := q.Message.Chat.ID
 	if err := publishPending(tc.cfg, strings.TrimPrefix(q.Data, cbPublish)); err != nil {
 		log.Printf("публикация: %v", err)
-		cb.Text = "❌ Не опубликовано: " + err.Error()
-		if r := []rune(cb.Text); len(r) > 200 {
-			cb.Text = string(r[:199]) + "…"
+		text := "❌ Не опубликовано: " + err.Error()
+		if r := []rune(text); len(r) > 200 {
+			text = string(r[:199]) + "…"
 		}
-	} else {
-		log.Print("пост опубликован юзерботом")
-		// опубликовано — черновик из чата убираем
-		_, _ = tc.bot.Request(tgbotapi.NewDeleteMessage(q.Message.Chat.ID, q.Message.MessageID))
+		tc.sendPlain(chatID, text)
+		return
 	}
-	if _, err := tc.bot.Request(cb); err != nil {
-		log.Printf("telegram: ответ на кнопку: %v", err)
-	}
+	log.Print("пост опубликован юзерботом")
+	// опубликовано — черновик из чата убираем
+	_, _ = tc.bot.Request(tgbotapi.NewDeleteMessage(chatID, q.Message.MessageID))
 }
 
 func (tc *telegramController) handleUpdate(update tgbotapi.Update) {
@@ -278,7 +287,12 @@ func (tc *telegramController) handleUpdate(update tgbotapi.Update) {
 		if q.Data == cbRegenerateDigest && q.Message != nil && tc.allowed(q.Message.Chat.ID) {
 			_, _ = tc.bot.Request(tgbotapi.NewCallback(q.ID, "Запускаю новый дайджест…"))
 			tc.startRegenerate(q.Message.Chat.ID, q.Message.MessageID)
+			return
 		}
+		// Неизвестная кнопка (старая версия, чужой чат): всё равно гасим
+		// «крутилку», иначе нажатие выглядит как «бот не реагирует».
+		log.Printf("telegram: неизвестная кнопка %q", q.Data)
+		_, _ = tc.bot.Request(tgbotapi.NewCallback(q.ID, "Кнопка устарела, обновите сообщение"))
 		return
 	}
 
@@ -343,18 +357,31 @@ func Run(ctx context.Context, cfg config.Config, regenerate func() error) error 
 	tc.regenerate = regenerate
 	log.Printf("Telegram: @%s (кнопка, /digest)", tc.bot.Self.UserName)
 
+	// Свой цикл вместо GetUpdatesChan: у клиента есть таймаут, поэтому зависший
+	// апдейт-запрос обрывается и повторяется, а не блокирует обработку кнопок.
 	u := tgbotapi.NewUpdate(0)
-	u.Timeout = 60
-	updates := tc.bot.GetUpdatesChan(u)
-
+	u.Timeout = int(pollTimeout.Seconds())
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case update, ok := <-updates:
-			if !ok {
+		default:
+		}
+		updates, err := tc.bot.GetUpdates(u)
+		if err != nil {
+			log.Printf("telegram: getUpdates: %v — повтор через 3 с", err)
+			select {
+			case <-ctx.Done():
 				return nil
+			case <-time.After(3 * time.Second):
 			}
+			continue
+		}
+		for _, update := range updates {
+			if update.UpdateID < u.Offset {
+				continue
+			}
+			u.Offset = update.UpdateID + 1
 			tc.handleUpdate(update)
 		}
 	}
