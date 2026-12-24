@@ -9,7 +9,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 	"treesheild-newsbot/internal/settings"
@@ -107,10 +106,14 @@ const captionMax = 1024
 // miniHTML — жирный заголовок, описание и источник-ссылка; целиком укладывается в подпись к фото.
 func miniHTML(a news.Article) string {
 	sum := []rune(a.Summary)
+	lead := ""
+	if e := miniEmoji(a); e != "" {
+		lead = e + "  "
+	}
 	for {
-		s := fmt.Sprintf(`%s  <b>%s</b>`, miniEmoji(a), html.EscapeString(a.Title))
+		s := fmt.Sprintf(`%s<b>%s</b>`, lead, html.EscapeString(a.Title))
 		if len([]rune(a.Title)) > 200 { // длинный текст поста целиком жирным нечитаем
-			s = fmt.Sprintf("%s  %s", miniEmoji(a), html.EscapeString(a.Title))
+			s = fmt.Sprintf("%s%s", lead, html.EscapeString(a.Title))
 		}
 		if len(sum) > 0 {
 			s += "\n\n" + html.EscapeString(string(sum))
@@ -219,30 +222,15 @@ func maxAge() time.Duration {
 	return miniMaxAge
 }
 
-// miniEmoji — значок по теме новости; первое совпавшее правило, иначе 📰.
+// miniEmoji — эмодзи из самого поста-источника; если его в посте нет, значка нет.
 func miniEmoji(a news.Article) string {
-	if a.EmojiID != "" {
+	switch {
+	case a.EmojiID != "" && a.EmojiChar != "":
 		return tgEmoji(a.EmojiID, a.EmojiChar)
+	case a.EmojiChar != "":
+		return a.EmojiChar
 	}
-	t := " " + strings.ToLower(a.Title+" "+a.Summary)
-	rules := []struct {
-		id, fallback string
-		words        []string
-	}{
-		{"5348435100541404792", "⛔️", []string{"блокир", "роскомнадзор", "ркн", "запрет", "замедл", "впн", "vpn"}},
-		{"5348230282140993341", "🛡️", []string{"утечк", "взлом", "хакер", "уязвим", "кибер", "вирус", "шифр", "приватн", "персональн", "мошенн", "фишинг"}},
-		{"5348414471813483004", "☕️", []string{"закон", "суд", "штраф", "госдум", "регулир"}},
-		{"5348482508390419372", "📱", []string{"telegram", "телеграм", "whatsapp", "мессенджер"}},
-		{"5348302871383263062", "🧠", []string{" ии ", " ии-", " ии,", "нейросет", "искусственн", "openai", "chatgpt"}},
-	}
-	for _, r := range rules {
-		for _, w := range r.words {
-			if strings.Contains(t, w) {
-				return tgEmoji(r.id, r.fallback)
-			}
-		}
-	}
-	return tgEmoji("5951891646445523477", "📰")
+	return ""
 }
 
 func tgEmoji(id, fallback string) string {

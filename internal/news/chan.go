@@ -18,13 +18,40 @@ var miniChannels = []struct{ Name, Handle string }{
 }
 
 var (
-	reChanText  = regexp.MustCompile(`(?s)^([^"]+)".*?<div class="tgme_widget_message_text js-message_text"[^>]*>(.*?)</div>.*?<time[^>]*datetime="([^"]+)"`)
-	reTag       = regexp.MustCompile(`<[^>]+>`)
-	reLeadEmoji = regexp.MustCompile(`^(?:<b>)?<tg-emoji emoji-id="(\d+)">.*?<b>([^<]+)</b>`)
-	reRefLink   = regexp.MustCompile(`href="(https?://kod\.ru/[^"]+)"`)
-	reBR        = regexp.MustCompile(`<br\s*/?>`)
-	reURLLine   = regexp.MustCompile(`^\S*\s*https?://\S+$`)
+	reChanText   = regexp.MustCompile(`(?s)^([^"]+)".*?<div class="tgme_widget_message_text js-message_text"[^>]*>(.*?)</div>.*?<time[^>]*datetime="([^"]+)"`)
+	reTag        = regexp.MustCompile(`<[^>]+>`)
+	reTGEmoji    = regexp.MustCompile(`(?s)<tg-emoji emoji-id="(\d+)">(.*?)</tg-emoji>`)
+	reTGFallback = regexp.MustCompile(`<b>([^<]+)</b>`)
+	rePostEmoji  = regexp.MustCompile(`[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B00}-\x{2BFF}\x{231A}-\x{231B}\x{23E9}-\x{23F3}\x{23F8}-\x{23FA}\x{25AA}-\x{25AB}\x{25B6}\x{25C0}\x{25FB}-\x{25FE}\x{203C}\x{2049}\x{2122}\x{2139}\x{2194}-\x{2199}\x{21A9}-\x{21AA}\x{24C2}\x{2934}-\x{2935}\x{2B05}-\x{2B07}\x{3030}\x{303D}\x{3297}\x{3299}](?:\x{FE0F}|\x{20E3}|[\x{1F3FB}-\x{1F3FF}])*`)
+	reRefLink    = regexp.MustCompile(`href="(https?://kod\.ru/[^"]+)"`)
+	reBR         = regexp.MustCompile(`<br\s*/?>`)
+	reURLLine    = regexp.MustCompile(`^\S*\s*https?://\S+$`)
 )
+
+// postEmoji — первый эмодзи поста (свой анимированный или обычный): значок
+// мини-поста берётся из самого поста, а не подбирается по теме.
+func postEmoji(h string) (id, char string) {
+	tg := reTGEmoji.FindStringSubmatchIndex(h)
+	txt := rePostEmoji.FindStringIndex(h)
+	if tg != nil && (txt == nil || tg[0] <= txt[0]) {
+		if fb := reTGFallback.FindStringSubmatch(h[tg[4]:tg[5]]); fb != nil {
+			return h[tg[2]:tg[3]], fb[1]
+		}
+	}
+	if txt != nil {
+		return "", h[txt[0]:txt[1]]
+	}
+	return "", ""
+}
+
+// firstEmoji — первый обычный эмодзи в тексте (RSS-заголовок, описание).
+func firstEmoji(s string) string {
+	loc := rePostEmoji.FindStringIndex(s)
+	if loc == nil {
+		return ""
+	}
+	return s[loc[0]:loc[1]]
+}
 
 // fetchChannel разбирает t.me/s/<канал>; ссылка записи — на сам пост.
 func fetchChannel(ctx context.Context, name, handle string) ([]Article, error) {
@@ -57,9 +84,7 @@ func fetchChannel(ctx context.Context, name, handle string) ([]Article, error) {
 			continue
 		}
 		a := Article{Source: name, Title: title, Link: "https://t.me/" + m[1], Summary: sum, PublishedAt: t}
-		if e := reLeadEmoji.FindStringSubmatch(strings.TrimSpace(m[2])); e != nil { // свой анимированный эмодзи поста
-			a.EmojiID, a.EmojiChar = e[1], e[2]
-		}
+		a.EmojiID, a.EmojiChar = postEmoji(m[2])
 		if r := reRefLink.FindStringSubmatch(m[2]); r != nil {
 			a.Ref = refKey(r[1])
 		}

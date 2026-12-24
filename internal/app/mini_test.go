@@ -51,13 +51,18 @@ func TestMiniHTMLFitsCaption(t *testing.T) {
 }
 
 func TestMiniEmoji(t *testing.T) {
-	for title, want := range map[string]string{
-		"Роскомнадзор заблокировал сервис": "⛔️",
-		"Утечка данных у банка":            "🛡️",
-		"Курс рубля вырос":                 "📰",
-	} {
-		if got := miniEmoji(news.Article{Title: title}); !strings.Contains(got, want) {
-			t.Errorf("%q: %s, want %s", title, got, want)
-		}
+	if got := miniEmoji(news.Article{Title: "Роскомнадзор заблокировал сервис"}); got != "" {
+		t.Errorf("без эмодзи в посте значка быть не должно: %q", got)
+	}
+	if got := miniEmoji(news.Article{EmojiChar: "❗️"}); got != "❗️" {
+		t.Errorf("обычный эмодзи поста: %q", got)
+	}
+	got := miniEmoji(news.Article{EmojiID: "4974467474830394346", EmojiChar: "🛑"})
+	if !strings.Contains(got, `emoji-id="4974467474830394346"`) || !strings.Contains(got, "🛑") {
+		t.Errorf("свой эмодзи поста: %q", got)
+	}
+	h := miniHTML(news.Article{Title: "Заголовок", Link: "http://x"})
+	if strings.HasPrefix(h, " ") || !strings.HasPrefix(h, "<b>Заголовок") {
+		t.Errorf("без эмодзи лишних пробелов быть не должно: %q", h)
 	}
 }
