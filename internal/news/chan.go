@@ -14,7 +14,6 @@ import (
 // miniChannels — публичные Telegram-каналы (t.me/s/…) как источники мини-постов.
 var miniChannels = []struct{ Name, Handle string }{
 	{"Код Дурова", "kod_ru"},
-	{"Шифровальня", "shifrovalnya"},
 }
 
 var (
