@@ -18,15 +18,53 @@ var miniChannels = []struct{ Name, Handle string }{
 }
 
 var (
-	reChanText   = regexp.MustCompile(`(?s)^([^"]+)".*?<div class="tgme_widget_message_text js-message_text"[^>]*>(.*?)</div>.*?<time[^>]*datetime="([^"]+)"`)
-	reTag        = regexp.MustCompile(`<[^>]+>`)
-	reTGEmoji    = regexp.MustCompile(`(?s)<tg-emoji emoji-id="(\d+)">(.*?)</tg-emoji>`)
-	reTGFallback = regexp.MustCompile(`<b>([^<]+)</b>`)
-	rePostEmoji  = regexp.MustCompile(`[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B00}-\x{2BFF}\x{231A}-\x{231B}\x{23E9}-\x{23F3}\x{23F8}-\x{23FA}\x{25AA}-\x{25AB}\x{25B6}\x{25C0}\x{25FB}-\x{25FE}\x{203C}\x{2049}\x{2122}\x{2139}\x{2194}-\x{2199}\x{21A9}-\x{21AA}\x{24C2}\x{2934}-\x{2935}\x{2B05}-\x{2B07}\x{3030}\x{303D}\x{3297}\x{3299}](?:\x{FE0F}|\x{20E3}|[\x{1F3FB}-\x{1F3FF}])*`)
-	reRefLink    = regexp.MustCompile(`href="(https?://kod\.ru/[^"]+)"`)
-	reBR         = regexp.MustCompile(`<br\s*/?>`)
-	reURLLine    = regexp.MustCompile(`^\S*\s*https?://\S+$`)
+	reChanText    = regexp.MustCompile(`(?s)^([^"]+)".*?<div class="tgme_widget_message_text js-message_text"[^>]*>(.*?)</div>.*?<time[^>]*datetime="([^"]+)"`)
+	reTag         = regexp.MustCompile(`<[^>]+>`)
+	reTGEmoji     = regexp.MustCompile(`(?s)<tg-emoji emoji-id="(\d+)">(.*?)</tg-emoji>`)
+	reTGFallback  = regexp.MustCompile(`<b>([^<]+)</b>`)
+	rePostEmoji   = regexp.MustCompile(`[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B00}-\x{2BFF}\x{231A}-\x{231B}\x{23E9}-\x{23F3}\x{23F8}-\x{23FA}\x{25AA}-\x{25AB}\x{25B6}\x{25C0}\x{25FB}-\x{25FE}\x{203C}\x{2049}\x{2122}\x{2139}\x{2194}-\x{2199}\x{21A9}-\x{21AA}\x{24C2}\x{2934}-\x{2935}\x{2B05}-\x{2B07}\x{3030}\x{303D}\x{3297}\x{3299}](?:\x{FE0F}|\x{20E3}|[\x{1F3FB}-\x{1F3FF}])*`)
+	reRefLink     = regexp.MustCompile(`href="(https?://kod\.ru/[^"]+)"`)
+	reBR          = regexp.MustCompile(`<br\s*/?>`)
+	reURLLine     = regexp.MustCompile(`^\S*\s*https?://\S+$`)
+	reEmojiWrap   = regexp.MustCompile(`(?s)<i class="emoji"[^>]*>(.*?)</i>`)
+	reLinkTag     = regexp.MustCompile(`(?s)<a\b[^>]*\bhref="([^"]+)"[^>]*>(.*?)</a>`)
+	reSpanSpoiler = regexp.MustCompile(`(?s)<span class="tg-spoiler">(.*?)</span>`)
+	reAllowedTag  = regexp.MustCompile(`^</?(?i:b|strong|i|em|u|ins|s|strike|del|code|pre|blockquote|tg-spoiler|tg-emoji)(?:\s[^>]*)?>$|^<a href="[^"]*">$|^</a>$`)
 )
+
+// postHTML — HTML поста канала в виде, который понимает Telegram: сохраняем
+// абзацы, <b>, ссылки и <tg-emoji> (свой анимированный эмодзи), убираем
+// служебные теги и лишние атрибуты t.me.
+func postHTML(h string) string {
+	// <tg-emoji emoji-id="..."><i class="emoji" ...><b>🛑</b></i></tg-emoji> → <tg-emoji emoji-id="...">🛑</tg-emoji>
+	h = reTGEmoji.ReplaceAllStringFunc(h, func(s string) string {
+		m := reTGEmoji.FindStringSubmatch(s)
+		ch := ""
+		if fb := reTGFallback.FindStringSubmatch(m[2]); fb != nil {
+			ch = fb[1]
+		} else {
+			ch = strings.TrimSpace(reTag.ReplaceAllString(m[2], ""))
+		}
+		if ch == "" {
+			return ""
+		}
+		return `<tg-emoji emoji-id="` + m[1] + `">` + ch + `</tg-emoji>`
+	})
+	// Обычный эмодзи t.me оборачивает в <i class="emoji"><b>😀</b></i>.
+	h = reEmojiWrap.ReplaceAllStringFunc(h, func(s string) string {
+		m := reEmojiWrap.FindStringSubmatch(s)
+		return reTag.ReplaceAllString(m[1], "")
+	})
+	h = reBR.ReplaceAllString(h, "\n")
+	h = reLinkTag.ReplaceAllString(h, `<a href="$1">$2</a>`)
+	h = reSpanSpoiler.ReplaceAllString(h, `<tg-spoiler>$1</tg-spoiler>`)
+	return reTag.ReplaceAllStringFunc(h, func(tag string) string {
+		if reAllowedTag.MatchString(tag) {
+			return tag
+		}
+		return ""
+	})
+}
 
 // postEmoji — первый эмодзи поста (свой анимированный или обычный): значок
 // мини-поста берётся из самого поста, а не подбирается по теме.
@@ -83,7 +121,7 @@ func fetchChannel(ctx context.Context, name, handle string) ([]Article, error) {
 		if title == "" {
 			continue
 		}
-		a := Article{Source: name, Title: title, Link: "https://t.me/" + m[1], Summary: sum, PublishedAt: t}
+		a := Article{Source: name, Title: title, Link: "https://t.me/" + m[1], Summary: sum, PublishedAt: t, HTML: postHTML(m[2])}
 		a.EmojiID, a.EmojiChar = postEmoji(m[2])
 		if r := reRefLink.FindStringSubmatch(m[2]); r != nil {
 			a.Ref = refKey(r[1])

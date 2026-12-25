@@ -66,3 +66,20 @@ func TestMiniEmoji(t *testing.T) {
 		t.Errorf("без эмодзи лишних пробелов быть не должно: %q", h)
 	}
 }
+
+func TestMiniHTMLChannelPost(t *testing.T) {
+	post := `<b>Отчёт</b>` + "\n\n" +
+		`<tg-emoji emoji-id="4974467474830394346">🛑</tg-emoji>Первый абзац` + "\n\n" +
+		`<tg-emoji emoji-id="4974467474830394346">🛑</tg-emoji>Второй <a href="https://t.me/shifr">@shifr</a>`
+	if got := miniHTML(news.Article{Title: "Отчёт", Source: "Шифровальня", HTML: post}); got != post {
+		t.Errorf("пост канала должен уйти как есть:\n got %q\nwant %q", got, post)
+	}
+	long := `<b>Заголовок</b>` + "\n\n" + `<a href="https://t.me/shifr">` + strings.Repeat("слово ", 300) + `</a>`
+	got := miniHTML(news.Article{HTML: long})
+	if n := visibleLen(got); n > captionMax {
+		t.Errorf("видимых символов %d > %d", n, captionMax)
+	}
+	if !strings.HasSuffix(got, "</a>") || !strings.Contains(got, "…</a>") {
+		t.Errorf("открытый тег должен закрыться после обрезки: %q", got[len(got)-30:])
+	}
+}

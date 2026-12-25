@@ -9,9 +9,12 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 	"treesheild-newsbot/internal/settings"
+	"unicode/utf8"
 
 	"treesheild-newsbot/internal/config"
 	"treesheild-newsbot/internal/digest"
@@ -104,7 +107,11 @@ func writeSeen(path string, links []string) error {
 const captionMax = 1024
 
 // miniHTML — жирный заголовок, описание и источник-ссылка; целиком укладывается в подпись к фото.
+// У поста Telegram-канала HTML уже готов (с абзацами и <tg-emoji>) — отдаём как есть.
 func miniHTML(a news.Article) string {
+	if a.HTML != "" {
+		return fitHTML(a.HTML, captionMax)
+	}
 	sum := []rune(a.Summary)
 	lead := ""
 	if e := miniEmoji(a); e != "" {
@@ -124,6 +131,85 @@ func miniHTML(a news.Article) string {
 		}
 		sum = append(sum[:len(sum)*8/10-1], '…') // ужимаем описание, пока не влезет
 	}
+}
+
+var (
+	reHTMLTag     = regexp.MustCompile(`<[^>]*>`)
+	reOpenTag     = regexp.MustCompile(`^<([a-zA-Z][a-zA-Z0-9-]*)(?:\s[^>]*)?>$`)
+	reCloseTag    = regexp.MustCompile(`^</([a-zA-Z][a-zA-Z0-9-]*)>$`)
+	reEntityStart = regexp.MustCompile(`^&(?:#\d+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]*);`)
+)
+
+// visibleLen — сколько символов Telegram видит в HTML (без тегов, сущности — один символ).
+func visibleLen(s string) int {
+	return utf8.RuneCountInString(html.UnescapeString(reHTMLTag.ReplaceAllString(s, "")))
+}
+
+// fitHTML укорачивает HTML до max видимых символов и закрывает открытые теги.
+func fitHTML(s string, max int) string {
+	if max <= 0 || visibleLen(s) <= max {
+		return s
+	}
+	limit := max - 1 // место под «…»
+	var b strings.Builder
+	var stack []string
+	used, i := 0, 0
+	truncated := false
+	for i < len(s) && !truncated {
+		if s[i] == '<' {
+			j := strings.IndexByte(s[i:], '>')
+			if j < 0 {
+				break
+			}
+			tag := s[i : i+j+1]
+			i += j + 1
+			if m := reCloseTag.FindStringSubmatch(tag); m != nil {
+				b.WriteString(tag)
+				for k := len(stack) - 1; k >= 0; k-- {
+					if stack[k] == strings.ToLower(m[1]) {
+						stack = append(stack[:k], stack[k+1:]...)
+						break
+					}
+				}
+				continue
+			}
+			if m := reOpenTag.FindStringSubmatch(tag); m != nil {
+				b.WriteString(tag)
+				stack = append(stack, strings.ToLower(m[1]))
+			}
+			continue
+		}
+		j := strings.IndexByte(s[i:], '<')
+		if j < 0 {
+			j = len(s) - i
+		}
+		seg := s[i : i+j]
+		i += j
+		for len(seg) > 0 {
+			tok := ""
+			if seg[0] == '&' {
+				tok = reEntityStart.FindString(seg)
+			}
+			if tok == "" {
+				_, size := utf8.DecodeRuneInString(seg)
+				tok = seg[:size]
+			}
+			if used >= limit {
+				truncated = true
+				break
+			}
+			b.WriteString(tok)
+			used++
+			seg = seg[len(tok):]
+		}
+	}
+	if truncated {
+		b.WriteString("…")
+	}
+	for k := len(stack) - 1; k >= 0; k-- {
+		b.WriteString("</" + stack[k] + ">")
+	}
+	return b.String()
 }
 
 // newMini — непоказанные статьи, старые первыми, не больше max.

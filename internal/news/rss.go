@@ -61,6 +61,7 @@ type Article struct {
 	Image       string
 	EmojiID     string // свой анимированный эмодзи поста канала
 	EmojiChar   string
+	HTML        string   // готовый HTML поста канала: разметка и <tg-emoji> как в оригинале
 	Ref         string   // статья, на которую ссылается пост канала
 	Alt         *Article // у поста канала: статья сайта — запасной источник картинки
 }

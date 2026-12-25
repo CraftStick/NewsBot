@@ -30,3 +30,17 @@ func TestPostEmoji(t *testing.T) {
 		t.Fatalf("no emoji: %q %q", id, ch)
 	}
 }
+
+func TestPostHTML(t *testing.T) {
+	in := `<b>Отчёт</b><br/><br/>` +
+		`<tg-emoji emoji-id="4974467474830394346"><i class="emoji" style="background-image:url('//telegram.org/img/emoji/40/F09F9B91.png')"><b>🛑</b></i></tg-emoji>Первый абзац<br/><br/>` +
+		`<i class="emoji" style="background-image:url('//telegram.org/img/emoji/40/F09F9882.png')"><b>😂</b></i>Второй <a href="https://t.me/shifr" target="_blank">@shifr</a>` +
+		`<span class="tg-spoiler">секрет</span><script>bad()</script>`
+	want := `<b>Отчёт</b>` + "\n\n" +
+		`<tg-emoji emoji-id="4974467474830394346">🛑</tg-emoji>Первый абзац` + "\n\n" +
+		`😂Второй <a href="https://t.me/shifr">@shifr</a>` +
+		`<tg-spoiler>секрет</tg-spoiler>bad()`
+	if got := postHTML(in); got != want {
+		t.Fatalf("postHTML:\n got %q\nwant %q", got, want)
+	}
+}
